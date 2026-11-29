@@ -14,6 +14,7 @@ jobs:
       run:
         working-directory: ./infra
 
+  # Infra level checks
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -36,6 +37,40 @@ jobs:
         uses: bridgecrewio/checkov-action@v12
         with:
           # This will add both a CLI output to the console and create a results.sarif file
-          directory: .
+          directory: infra
           config_file: .checkov.yaml
+  
+  # Job app-checks
+  app-checks:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ./app
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
 
+      - name: Setup python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Install python and test
+        run: |
+          pip install -r requirements-dev.txt
+          pytest --cov
+      
+      - name: pip audit
+        run: |
+          pip install pip-audit
+          pip-audit -r requirements.txt
+      
+      - name: Hadolint
+        uses: hadolint/hadolint-action@v3.3.0
+        with:
+          dockerfile: Dockerfile
+      
+      - name: gitleaks
+        uses: gitleaks/gitleaks-action@v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
