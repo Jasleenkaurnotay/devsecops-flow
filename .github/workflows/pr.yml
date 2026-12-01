@@ -7,70 +7,143 @@ on:
 permissions:
   contents: read
 
+# A new push to the same PR cancels the older run.
+concurrency:
+  group: pr-checks-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
 jobs:
+  # ---------- Infra checks: no AWS credentials needed ----------
   iac-checks:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: ./infra
-
-  # Infra level checks
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
-      
+        uses: actions/checkout@v4 # PIN to SHA
+        with:
+          persist-credentials: false
+
       - name: Install terraform
-        uses: hashicorp/setup-terraform@v4
+        uses: hashicorp/setup-terraform@v4 # PIN to SHA
         with:
           terraform_version: "1.15.3"
-      
-      - name: Terraform format checks
+
+      - name: Terraform format check
         run: terraform fmt -check -recursive
 
-      - name: Terraform initialize
+      - name: Terraform initialize (no backend)
         run: terraform init -backend=false
 
       - name: Terraform validate
         run: terraform validate
-      
-      - name: Checkov Github Action
-        uses: bridgecrewio/checkov-action@v12
+
+      # `uses:` steps ignore working-directory, so the folder is passed explicitly.
+      # No soft_fail and no continue-on-error: a finding must fail the job.
+      - name: Checkov
+        uses: bridgecrewio/checkov-action@v12 # PIN to SHA
         with:
-          # This will add both a CLI output to the console and create a results.sarif file
           directory: infra
           config_file: .checkov.yaml
-  
-  # Job app-checks
+
+  # ---------- App checks: tests, dependencies, Dockerfile, secrets ----------
   app-checks:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read # for Gitleaks to list the PR's commits
     defaults:
       run:
         working-directory: ./app
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - name: Checkout (full history for Gitleaks)
+        uses: actions/checkout@v4 # PIN to SHA
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup python
-        uses: actions/setup-python@v7
+        uses: actions/setup-python@v7 # PIN to SHA
         with:
-          python-version: '3.12'
+          python-version: "3.12"
 
-      - name: Install python and test
-        run: |
-          pip install -r requirements-dev.txt
-          pytest --cov
-      
-      - name: pip audit
+      - name: Install dependencies
+        run: pip install -r requirements-dev.txt
+
+      - name: Run tests with coverage
+        run: pytest --cov=. --cov-report=term-missing
+
+      - name: Dependency audit (pip-audit)
         run: |
           pip install pip-audit
           pip-audit -r requirements.txt
-      
+
+      # Path is relative to the repo root: the Dockerfile lives there, not in app/.
       - name: Hadolint
-        uses: hadolint/hadolint-action@v3.3.0
+        uses: hadolint/hadolint-action@v3.3.0 # PIN to SHA
         with:
           dockerfile: Dockerfile
-      
-      - name: gitleaks
-        uses: gitleaks/gitleaks-action@v3
+
+      - name: Gitleaks
+        uses: gitleaks/gitleaks-action@v3 # PIN to SHA
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # ---------- Terraform plan with the read-only role ----------
+  infra-plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # A job-level block REPLACES the top-level one, so contents: read is repeated.
+    permissions:
+      id-token: write
+      contents: read
+    defaults:
+      run:
+        working-directory: ./infra
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4 # PIN to SHA
+        with:
+          persist-credentials: false
+
+      - name: Install terraform
+        uses: hashicorp/setup-terraform@v4 # PIN to SHA
+        with:
+          terraform_version: "1.15.3"
+
+      - name: Configure AWS credentials (read-only plan role)
+        uses: aws-actions/configure-aws-credentials@v6.3.2 # PIN to SHA
+        with:
+          role-to-assume: ${{ vars.PLAN_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+          role-session-name: pr-plan
+
+      - name: Terraform init
+        run: terraform init -input=false -backend-config=envs/dev.backend.hcl
+
+      - name: Terraform plan
+        run: terraform plan -input=false -var-file=envs/dev.tfvars
+
+  # ---------- The only required check ----------
+  quality-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [iac-checks, app-checks, infra-plan]
+    # Without always(), a failed needed job makes GitHub SKIP this job,
+    # and a skipped required check counts as passing.
+    if: always()
+    steps:
+      - name: Show upstream results
+        run: |
+          echo "IaC checks:  ${{ needs.iac-checks.result }}"
+          echo "App checks:  ${{ needs.app-checks.result }}"
+          echo "Infra plan:  ${{ needs.infra-plan.result }}"
+
+      - name: Fail if any required job did not succeed
+        if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: |
+          echo "One or more required jobs did not succeed"
+          exit 1
