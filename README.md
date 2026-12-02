@@ -1,13 +1,3 @@
-# Student Portal: end-to-end DevSecOps pipeline lab
-
-You write the **workflows** (`.github/workflows/*.yml`). Everything else is supplied: a small app with tests,
-a hardened Dockerfile, Terraform for cheap resources, a Helm chart, Argo CD Applications, OIDC bootstrap,
-and deliberately broken files to prove each check works.
-
-**No second cluster.** dev, staging and prod are three Argo CD Applications on your *existing* cluster, each
-with its own namespace (`portal-dev`, `portal-staging`, `portal-prod`), its own Git branch and its own values file.
-Terraform creates only free or near-free AWS resources (an S3 bucket, an SSM parameter, one ECR repo).
-
 ## 0. FOCUSED PATH 
 
 - Setup, minimal: state bucket + `bootstrap/`; only GitHub environments `dev` and `production`; only branches `argo-dev` and `argo-prod`;
@@ -124,14 +114,3 @@ deep scans (Trivy image + fs, Checkov full). Uses `gha-nightly-read`.
 | Set prod `replicaCount` to 5 in `prod.yaml` only | only `portal-prod` changes | env isolation by values file |
 | `kubectl delete deploy student-portal -n portal-dev` | Argo CD heals it (selfHeal) | GitOps |
 | Edit the deployment by hand in `portal-dev` | Argo CD reverts it | drift vs desired state |
-
-## 6. Honest caveats
-
-- I could not run `terraform`, `tflint`, `checkov`, `actionlint` or `helm` in my sandbox. The app tests were run and pass
-  (13 passed, 2 skipped). The Terraform, chart and manifests are written carefully but **unvalidated**: expect to fix a
-  typo or two, and run `terraform validate` / `helm template k8s/chart -f k8s/environments/dev.yaml` first.
-- The provider pin (`~> 5.0`), TFLint plugin version (`0.38.0`) and Checkov check IDs in `.checkov.yaml` are from memory:
-  if a skip ID is not recognised or the plugin fails to download, look up the current value.
-- Apply-role permissions are service-wide wildcards for lab speed. Narrowing them to resource ARNs is a good follow-up.
-- Pin every third-party action by commit SHA when you write the workflows, and look up current action versions yourself in the marketplace.
-- Costs: S3, SSM and ECR here are cents per month. Your existing cluster is the only real cost.
