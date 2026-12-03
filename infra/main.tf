@@ -14,6 +14,7 @@ module "app_bucket" {
 }
 
 resource "aws_ssm_parameter" "app_config" {
+  #checkov:skip=CKV2_AWS_34:the value is a bucket name, not a secret, so encrypting it adds nothing.
   name        = "/${var.app_name}/${var.environment}/bucket_name"
   description = "Bucket the ${var.environment} app writes to."
   type        = "String"

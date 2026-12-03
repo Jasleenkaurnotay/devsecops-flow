@@ -114,3 +114,5 @@ deep scans (Trivy image + fs, Checkov full). Uses `gha-nightly-read`.
 | Set prod `replicaCount` to 5 in `prod.yaml` only | only `portal-prod` changes | env isolation by values file |
 | `kubectl delete deploy student-portal -n portal-dev` | Argo CD heals it (selfHeal) | GitOps |
 | Edit the deployment by hand in `portal-dev` | Argo CD reverts it | drift vs desired state |
+
+CI: PR checks run on every pull request.
